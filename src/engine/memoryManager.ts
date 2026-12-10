@@ -6,6 +6,7 @@ import type {
   MemorySnapshot,
   PageTableEntry,
   ProcessInput,
+  SwappingPolicy,
 } from './types';
 
 interface FrameSlot {
@@ -27,17 +28,24 @@ export class MemoryManager {
   private freeFrames: number[];
   /** processId -> map of pageIndex -> frameIndex (for pages currently in RAM) */
   private residentPages: Map<string, Map<number, number>>;
-  /** Pages currently sitting in backing store */
+  /** Whole-process metadata for SWAPPING mode */
+  private processLoadedAt: Map<string, number>;
+  private processLoadedSeq: Map<string, number>;
+  private processLastUsedAt: Map<string, number>;
+  private swappedOutProcesses: string[];
+  /** Pages currently sitting in backing store (DEMAND_PAGING) */
   private backingStore: Array<{ processId: string; pageIndex: number }>;
   private pageIns = 0;
   private pageOuts = 0;
   private loadSeqCounter = 0;
   private clockHand = 0;
   private readonly policy: DemandReplacementPolicy;
+  private readonly swappingPolicy: SwappingPolicy;
 
   constructor(config: MemoryConfig, processes: ProcessInput[]) {
     this.config = config;
     this.policy = config.replacementPolicy ?? 'OLDEST_PROCESS';
+    this.swappingPolicy = config.swappingPolicy ?? 'OLDEST_WAITING';
     this.processMap = new Map(processes.map((p) => [p.id, p]));
     this.processOrder = new Map(processes.map((p, idx) => [p.id, idx]));
 
@@ -58,6 +66,10 @@ export class MemoryManager {
       config.initialFreeFrames,
     );
     this.residentPages = new Map();
+    this.processLoadedAt = new Map();
+    this.processLoadedSeq = new Map();
+    this.processLastUsedAt = new Map();
+    this.swappedOutProcesses = [];
     this.backingStore = [];
   }
 
@@ -131,6 +143,25 @@ export class MemoryManager {
       };
     }
 
+    if (this.config.model === 'SWAPPING') {
+      let swappableFrames = 0;
+      for (const [pid, pageMap] of this.residentPages.entries()) {
+        if (pid === processId || pinnedProcessIds.has(pid)) continue;
+        swappableFrames += pageMap.size;
+      }
+      const totalAvailable = this.freeFrames.length + swappableFrames;
+      if (totalAvailable >= missingCount) {
+        return { ok: true };
+      }
+      const pinnedNames = Array.from(pinnedProcessIds)
+        .map((id) => this.processMap.get(id)?.name ?? id)
+        .join(', ');
+      return {
+        ok: false,
+        reason: `needs ${missingCount} frames; only ${totalAvailable} unpinned frames available (${pinnedNames || 'active core'} pinned)`,
+      };
+    }
+
     // DEMAND_PAGING: free frames + frames belonging to non-pinned other processes
     let evictable = 0;
     for (const [pid, pageMap] of this.residentPages.entries()) {
@@ -155,6 +186,7 @@ export class MemoryManager {
   /** Marks all resident frames of an actively executing process as used at tick `t`. */
   public touchProcess(processId: string, tick: number): void {
     if (this.config.model === 'NONE') return;
+    this.processLastUsedAt.set(processId, tick);
     const pageMap = this.residentPages.get(processId);
     if (!pageMap) return;
     for (const frameIdx of pageMap.values()) {
@@ -207,8 +239,95 @@ export class MemoryManager {
         pageMap.set(pageIdx, frameIdx);
         allocatedFrames.push(frameIdx);
       }
+      this.processLoadedAt.set(processId, tick);
+      this.processLoadedSeq.set(processId, this.loadSeqCounter);
+      this.processLastUsedAt.set(processId, tick);
       events.push(
         `${procName} allocated frames {${allocatedFrames.join(', ')}}`,
+      );
+      return { allocatedFrames, events };
+    }
+
+    if (this.config.model === 'SWAPPING') {
+      const wasSwappedOut = this.swappedOutProcesses.includes(processId);
+      if (wasSwappedOut) {
+        this.swappedOutProcesses = this.swappedOutProcesses.filter(
+          (id) => id !== processId,
+        );
+        this.pageIns += 1;
+      }
+
+      // Swap out whole waiting processes until enough free frames exist
+      while (this.freeFrames.length < missing.length) {
+        const victimPid = this.selectSwappingVictimProcess(
+          processId,
+          pinnedProcessIds,
+        );
+        if (!victimPid) {
+          throw new Error(
+            `Whole-process swapping could not find unpinned victim for ${procName}`,
+          );
+        }
+        const victimName = this.processMap.get(victimPid)?.name ?? victimPid;
+        const victimPages = this.residentPages.get(victimPid)!;
+        const sortedPages = Array.from(victimPages.keys()).sort((a, b) => a - b);
+        const freed: number[] = [];
+        for (const pIdx of sortedPages) {
+          const fIdx = victimPages.get(pIdx)!;
+          this.frames[fIdx].processId = null;
+          this.frames[fIdx].pageIndex = null;
+          this.frames[fIdx].refBit = 0;
+          this.frames[fIdx].useCount = 0;
+          this.frames[fIdx].loadedAt = -1;
+          this.frames[fIdx].lastUsedAt = -1;
+          this.freeFrames.push(fIdx);
+          freed.push(fIdx);
+        }
+        this.residentPages.delete(victimPid);
+        const prevLastUsed = this.processLastUsedAt.get(victimPid);
+        this.processLoadedAt.delete(victimPid);
+        this.processLoadedSeq.delete(victimPid);
+        this.processLastUsedAt.delete(victimPid);
+        if (!this.swappedOutProcesses.includes(victimPid)) {
+          this.swappedOutProcesses.push(victimPid);
+        }
+        this.pageOuts += 1;
+
+        const reasonTag =
+          this.swappingPolicy === 'LRU_PROCESS'
+            ? ` [LRU, last used T=${prevLastUsed ?? 0}]`
+            : this.swappingPolicy === 'MRU_PROCESS'
+              ? ` [MRU, last used T=${prevLastUsed ?? 0}]`
+              : this.swappingPolicy === 'FIFO_LOADED'
+                ? ' [FIFO]'
+                : ' [oldest waiting]';
+        events.push(
+          `Swapped out ${victimName}${reasonTag} → Backing Store (freed {${freed.join(', ')}})`,
+        );
+      }
+
+      for (const pageIdx of missing) {
+        const frameIdx = this.freeFrames.shift();
+        if (frameIdx === undefined) break;
+        this.frames[frameIdx].processId = processId;
+        this.frames[frameIdx].pageIndex = pageIdx;
+        this.frames[frameIdx].loadedAt = tick;
+        this.frames[frameIdx].loadedSeq = ++this.loadSeqCounter;
+        this.frames[frameIdx].lastUsedAt = tick;
+        this.frames[frameIdx].useCount = 1;
+        this.frames[frameIdx].refBit = 1;
+        pageMap.set(pageIdx, frameIdx);
+        allocatedFrames.push(frameIdx);
+      }
+
+      this.processLoadedAt.set(processId, tick);
+      this.processLoadedSeq.set(processId, this.loadSeqCounter);
+      this.processLastUsedAt.set(processId, tick);
+
+      events.push(
+        wasSwappedOut
+          ? `${procName} swapped back in → frames {${allocatedFrames.join(', ')}}`
+          : `${procName} allocated frames {${allocatedFrames.join(', ')}}`,
       );
       return { allocatedFrames, events };
     }
@@ -296,6 +415,61 @@ export class MemoryManager {
     }
 
     return { allocatedFrames, events };
+  }
+
+  private selectSwappingVictimProcess(
+    requestingProcessId: string,
+    pinnedProcessIds: Set<string>,
+  ): string | null {
+    const candidates = Array.from(this.residentPages.entries())
+      .filter(
+        ([pid, pages]) =>
+          pid !== requestingProcessId &&
+          !pinnedProcessIds.has(pid) &&
+          pages.size > 0,
+      )
+      .map(([pid]) => pid);
+
+    if (candidates.length === 0) return null;
+
+    candidates.sort((pidA, pidB) => {
+      const procA = this.processMap.get(pidA);
+      const procB = this.processMap.get(pidB);
+      const arrDiff = (procA?.arrival ?? 0) - (procB?.arrival ?? 0);
+      const ordDiff =
+        (this.processOrder.get(pidA) ?? 0) - (this.processOrder.get(pidB) ?? 0);
+
+      switch (this.swappingPolicy) {
+        case 'OLDEST_WAITING':
+          return arrDiff || ordDiff;
+        case 'FIFO_LOADED':
+          return (
+            (this.processLoadedSeq.get(pidA) ?? 0) -
+              (this.processLoadedSeq.get(pidB) ?? 0) ||
+            arrDiff ||
+            ordDiff
+          );
+        case 'LRU_PROCESS':
+          return (
+            (this.processLastUsedAt.get(pidA) ?? 0) -
+              (this.processLastUsedAt.get(pidB) ?? 0) ||
+            (this.processLoadedSeq.get(pidA) ?? 0) -
+              (this.processLoadedSeq.get(pidB) ?? 0) ||
+            arrDiff ||
+            ordDiff
+          );
+        case 'MRU_PROCESS':
+          return (
+            (this.processLastUsedAt.get(pidB) ?? 0) -
+              (this.processLastUsedAt.get(pidA) ?? 0) ||
+            (this.processLoadedSeq.get(pidB) ?? 0) -
+              (this.processLoadedSeq.get(pidA) ?? 0) ||
+            ordDiff
+          );
+      }
+    });
+
+    return candidates[0];
   }
 
   private selectVictimPage(
@@ -443,6 +617,13 @@ export class MemoryManager {
       this.residentPages.delete(processId);
     }
 
+    this.processLoadedAt.delete(processId);
+    this.processLoadedSeq.delete(processId);
+    this.processLastUsedAt.delete(processId);
+    this.swappedOutProcesses = this.swappedOutProcesses.filter(
+      (id) => id !== processId,
+    );
+
     // Clear any backing store pages for this finished process
     this.backingStore = this.backingStore.filter(
       (e) => e.processId !== processId,
@@ -506,11 +687,27 @@ export class MemoryManager {
       };
     });
 
+    const processLastUsed: Record<string, number> = {};
+    for (const [pid, tUsed] of this.processLastUsedAt.entries()) {
+      processLastUsed[pid] = tUsed;
+    }
+
+    const swappedOutProcesses = this.swappedOutProcesses.map((pid) => {
+      const proc = this.processMap.get(pid);
+      return {
+        processId: pid,
+        processName: proc?.name ?? pid,
+        colorIndex: proc?.colorIndex ?? 0,
+      };
+    });
+
     return {
       model: this.config.model,
       frames,
       freeFrames: [...this.freeFrames],
       pageTables,
+      processLastUsed,
+      swappedOutProcesses,
       backingStore,
       pageIns: this.pageIns,
       pageOuts: this.pageOuts,

@@ -6,7 +6,15 @@ export type SchedulingAlgorithm =
   | 'PRIORITY_NP'
   | 'PRIORITY_P';
 
-export type MemoryModel = 'NONE' | 'PAGING' | 'DEMAND_PAGING';
+export type MemoryModel = 'NONE' | 'PAGING' | 'SWAPPING' | 'DEMAND_PAGING';
+
+export type AllocationTiming = 'ON_DISPATCH' | 'ON_ARRIVAL';
+
+export type SwappingPolicy =
+  | 'OLDEST_WAITING'
+  | 'LRU_PROCESS'
+  | 'MRU_PROCESS'
+  | 'FIFO_LOADED';
 
 export type DemandReplacementPolicy =
   | 'OLDEST_PROCESS'
@@ -41,6 +49,10 @@ export interface MemoryConfig {
   pagesPerProcess: number;
   /** Optional custom initial FIFO order of free frame IDs. */
   initialFreeFrames: number[];
+  /** When to allocate frames for PAGING / SWAPPING (default: ON_DISPATCH). */
+  allocationTiming?: AllocationTiming;
+  /** Victim selection policy when model === 'SWAPPING' (whole-process swap). */
+  swappingPolicy?: SwappingPolicy;
   /** Eviction policy used when model === 'DEMAND_PAGING'. */
   replacementPolicy?: DemandReplacementPolicy;
 }
@@ -120,6 +132,14 @@ export interface MemorySnapshot {
   frames: FrameSnapshot[];
   freeFrames: number[];
   pageTables: Record<string, PageTableEntry[]>;
+  /** For SWAPPING / DEMAND_PAGING: processId -> lastUsed tick (load time or last CPU tick) */
+  processLastUsed: Record<string, number>;
+  /** Whole processes currently swapped out to backing store (SWAPPING mode) */
+  swappedOutProcesses: Array<{
+    processId: string;
+    processName: string;
+    colorIndex: number;
+  }>;
   backingStore: BackingStoreEntry[];
   pageIns: number;
   pageOuts: number;
@@ -193,6 +213,13 @@ export const ALGORITHM_SHORT_LABELS: Record<SchedulingAlgorithm, string> = {
   RR: 'Round Robin',
   PRIORITY_NP: 'Priority (NP)',
   PRIORITY_P: 'Preemptive Priority',
+};
+
+export const SWAPPING_POLICY_LABELS: Record<SwappingPolicy, string> = {
+  OLDEST_WAITING: 'Oldest Waiting Process (Arrival)',
+  LRU_PROCESS: 'LRU (Least Recently Used Process)',
+  MRU_PROCESS: 'MRU (Most Recently Used Process)',
+  FIFO_LOADED: 'FIFO (Earliest Loaded Process)',
 };
 
 export const DEMAND_POLICY_LABELS: Record<DemandReplacementPolicy, string> = {

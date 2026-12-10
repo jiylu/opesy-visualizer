@@ -4,11 +4,14 @@ import {
   ALGORITHM_LABELS,
   ALGORITHM_RULES,
   DEMAND_POLICY_LABELS,
+  SWAPPING_POLICY_LABELS,
+  type AllocationTiming,
   type DemandReplacementPolicy,
   type MemoryModel,
   type ProcessInput,
   type SchedulingAlgorithm,
   type SimulationConfig,
+  type SwappingPolicy,
   type SwitchQueuePolicy,
 } from '../engine/types';
 
@@ -33,6 +36,13 @@ const DEMAND_POLICIES: DemandReplacementPolicy[] = [
   'MRU',
   'LFU',
   'CLOCK',
+];
+
+const SWAPPING_POLICIES: SwappingPolicy[] = [
+  'OLDEST_WAITING',
+  'LRU_PROCESS',
+  'MRU_PROCESS',
+  'FIFO_LOADED',
 ];
 
 function parseFreeFramesText(text: string, totalFrames: number): number[] {
@@ -340,6 +350,7 @@ export function ConfigSidebar({ config, onChange }: ConfigSidebarProps) {
               [
                 ['NONE', 'None'],
                 ['PAGING', 'Paging'],
+                ['SWAPPING', 'Swap'],
                 ['DEMAND_PAGING', 'Demand'],
               ] as Array<[MemoryModel, string]>
             ).map(([val, label]) => (
@@ -347,6 +358,7 @@ export function ConfigSidebar({ config, onChange }: ConfigSidebarProps) {
                 key={val}
                 type="button"
                 className={`seg-btn ${config.memory.model === val ? 'is-active' : ''}`}
+                style={{ padding: '0 6px' }}
                 onClick={() =>
                   onChange({
                     ...config,
@@ -362,9 +374,15 @@ export function ConfigSidebar({ config, onChange }: ConfigSidebarProps) {
             {config.memory.model === 'NONE' &&
               'CPU scheduling only (no frame limits).'}
             {config.memory.model === 'PAGING' &&
-              'No backing store · Processes wait if free frames are insufficient.'}
+              'No swapping · Processes wait if free frames are insufficient.'}
+            {config.memory.model === 'SWAPPING' &&
+              `Whole-process swapping · ${
+                SWAPPING_POLICY_LABELS[
+                  config.memory.swappingPolicy ?? 'OLDEST_WAITING'
+                ]
+              }.`}
             {config.memory.model === 'DEMAND_PAGING' &&
-              `Backing store enabled · Active-core pages pinned · Eviction: ${
+              `Page-level demand paging · Active-core pages pinned · ${
                 DEMAND_POLICY_LABELS[
                   config.memory.replacementPolicy ?? 'OLDEST_PROCESS'
                 ]
@@ -374,6 +392,71 @@ export function ConfigSidebar({ config, onChange }: ConfigSidebarProps) {
 
         {config.memory.model !== 'NONE' && (
           <>
+            {(config.memory.model === 'PAGING' ||
+              config.memory.model === 'SWAPPING') && (
+              <div className="field">
+                <span className="field-label">Frame allocation timing</span>
+                <div
+                  className="segmented full"
+                  role="group"
+                  aria-label="Frame allocation timing"
+                >
+                  {(
+                    [
+                      ['ON_DISPATCH', 'On Dispatch'],
+                      ['ON_ARRIVAL', 'On Arrival'],
+                    ] as Array<[AllocationTiming, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`seg-btn ${
+                        (config.memory.allocationTiming ?? 'ON_DISPATCH') === val
+                          ? 'is-active'
+                          : ''
+                      }`}
+                      onClick={() =>
+                        onChange({
+                          ...config,
+                          memory: { ...config.memory, allocationTiming: val },
+                        })
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {config.memory.model === 'SWAPPING' && (
+              <div className="field">
+                <label htmlFor="swap-policy-select" className="field-label">
+                  Swapping victim policy
+                </label>
+                <select
+                  id="swap-policy-select"
+                  className="select"
+                  value={config.memory.swappingPolicy ?? 'OLDEST_WAITING'}
+                  onChange={(e) =>
+                    onChange({
+                      ...config,
+                      memory: {
+                        ...config.memory,
+                        swappingPolicy: e.target.value as SwappingPolicy,
+                      },
+                    })
+                  }
+                >
+                  {SWAPPING_POLICIES.map((pol) => (
+                    <option key={pol} value={pol}>
+                      {SWAPPING_POLICY_LABELS[pol]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {config.memory.model === 'DEMAND_PAGING' && (
               <div className="field">
                 <label htmlFor="demand-policy-select" className="field-label">

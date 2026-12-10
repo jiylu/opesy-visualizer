@@ -381,6 +381,41 @@ export function simulate(config: SimulationConfig): SimulationResult {
     };
     sortReadyQueue();
 
+    // 5b. Load-on-Arrival allocation (for PAGING / SWAPPING when configured)
+    if (
+      (config.memory.model === 'PAGING' || config.memory.model === 'SWAPPING') &&
+      config.memory.allocationTiming === 'ON_ARRIVAL'
+    ) {
+      const pinnedNow = getActivePinnedSet();
+      // First admit newly arrived processes in arrival order
+      for (const p of arrivalsThisTick) {
+        if (memManager.isFullyResident(p.input.id)) continue;
+        const check = memManager.canEnsureLoaded(p.input.id, pinnedNow);
+        if (check.ok) {
+          const loadRes = memManager.ensureLoaded(p.input.id, pinnedNow, t);
+          for (const f of loadRes.allocatedFrames) justAllocatedFrames.add(f);
+          events.push(...loadRes.events);
+        } else if (check.reason) {
+          blockedReasons.set(p.input.id, check.reason);
+        }
+      }
+
+      // Under PAGING (no swap), if free frames opened up, admit waiting RQ processes
+      if (config.memory.model === 'PAGING') {
+        for (const pid of readyQueue) {
+          if (memManager.isFullyResident(pid)) continue;
+          const check = memManager.canEnsureLoaded(pid, pinnedNow);
+          if (check.ok) {
+            const loadRes = memManager.ensureLoaded(pid, pinnedNow, t);
+            for (const f of loadRes.allocatedFrames) justAllocatedFrames.add(f);
+            events.push(...loadRes.events);
+          } else if (check.reason && !blockedReasons.has(pid)) {
+            blockedReasons.set(pid, check.reason);
+          }
+        }
+      }
+    }
+
     // If all processes are finished, record final completed snapshot and break!
     if (allDone()) {
       const memSnap = memManager.snapshot(new Set(), justAllocatedFrames);

@@ -11,6 +11,8 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
   if (memory.model === 'NONE') return null;
 
   const isDemand = memory.model === 'DEMAND_PAGING';
+  const isSwapping = memory.model === 'SWAPPING';
+  const hasBackingStore = isDemand || isSwapping;
   const usedCount = memory.frames.filter((f) => f.processId !== null).length;
   const headFreeFrame = memory.freeFrames[0] ?? null;
 
@@ -23,7 +25,9 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
         <h2 className="panel-title">
           {isDemand
             ? 'Physical Memory — Demand Paging'
-            : 'Physical Memory — Paging (No Backing Store)'}
+            : isSwapping
+              ? 'Physical Memory — Paging + Whole-Process Swapping'
+              : 'Physical Memory — Paging (No Backing Store)'}
         </h2>
 
         <div className="panel-meta mono">
@@ -37,6 +41,12 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
               <span className="stat-chip">Page-outs {memory.pageOuts}</span>
             </>
           )}
+          {isSwapping && (
+            <>
+              <span className="stat-chip">Swap-ins {memory.pageIns}</span>
+              <span className="stat-chip">Swap-outs {memory.pageOuts}</span>
+            </>
+          )}
         </div>
       </div>
 
@@ -46,7 +56,7 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
           <div className="sub-block">
             <h3 className="sub-block-title">
               <span>Frames (0..{Math.max(0, memory.frames.length - 1)})</span>
-              {isDemand && (
+              {hasBackingStore && (
                 <span
                   style={{
                     display: 'inline-flex',
@@ -89,7 +99,7 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
                   >
                     <div className="frame-tile-top mono">
                       <span>F{frame.frameIndex}</span>
-                      {occupied && frame.pinned && isDemand && (
+                      {occupied && frame.pinned && hasBackingStore && (
                         <Lock size={11} strokeWidth={1.8} aria-label="Pinned" />
                       )}
                       {isNextFree && (
@@ -152,6 +162,7 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
               <div className="page-table-list">
                 {pageTableEntries.map(([pid, entries]) => {
                   const proc = procById.get(pid);
+                  const lastUsed = memory.processLastUsed[pid];
                   return (
                     <div key={pid} className="page-table-row">
                       <span
@@ -179,6 +190,14 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
                                   F{e.frameIndex}
                                 </span>
                               ))}
+                        {isSwapping && lastUsed !== undefined && (
+                          <span
+                            className="pt-entry is-swapped"
+                            title="Last-used time (load time if unexecuted, else most recent CPU tick)"
+                          >
+                            last used T={lastUsed}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -186,6 +205,32 @@ export function MemoryPanel({ config, snapshot }: MemoryPanelProps) {
               </div>
             )}
           </div>
+
+          {isSwapping && (
+            <div className="sub-block">
+              <h3 className="sub-block-title">
+                <span>Backing Store (Swapped-Out Processes)</span>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {memory.swappedOutProcesses.length} process
+                  {memory.swappedOutProcesses.length === 1 ? '' : 'es'}
+                </span>
+              </h3>
+              <div className="backing-tray">
+                {memory.swappedOutProcesses.length === 0 ? (
+                  <span className="empty-note">Empty — no processes swapped out</span>
+                ) : (
+                  memory.swappedOutProcesses.map((entry) => (
+                    <span
+                      key={entry.processId}
+                      className={`bs-chip mono proc-${entry.colorIndex % 10}`}
+                    >
+                      {entry.processName} (swapped out)
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           {isDemand && (
             <div className="sub-block">

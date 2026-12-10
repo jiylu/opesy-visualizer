@@ -12,11 +12,9 @@ interface HeaderProps {
   onToggleTheme: () => void;
 }
 
-const GROUPS: Array<'CPU Scheduling' | 'Memory Management' | 'Combined'> = [
-  'CPU Scheduling',
-  'Memory Management',
-  'Combined',
-];
+const GROUPS: Array<
+  'CPU Scheduling' | 'Memory Management' | 'Practice Problems' | 'Combined'
+> = ['CPU Scheduling', 'Memory Management', 'Practice Problems', 'Combined'];
 
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'scheduler', label: 'CPU + Paging' },

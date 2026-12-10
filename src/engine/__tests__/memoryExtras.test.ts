@@ -122,3 +122,76 @@ describe('2-Core Demand Paging with Selectable Eviction Policies', () => {
     }
   });
 });
+
+describe('Uploaded Practice Problems — Whole-Process Swapping & On-Arrival Paging', () => {
+  it('Practice 1 (14 frames, No Swap, Load on Arrival): P3 loads at T=2 so P4 waits at T=3', () => {
+    const cfg = cloneConfig(
+      PRESETS.find((p) => p.id === 'practice-paging-14f')!.config,
+    );
+    const res = simulate(cfg);
+    expect(res.totalTicks).toBe(30);
+
+    // At T=2, P3 arrives and takes {11,0,1,6}, leaving only {12,13}
+    expect(res.snapshots[2].memory.freeFrames).toEqual([12, 13]);
+    // At T=3, P4 (burst 2) arrives but only 2 frames are free -> waits for memory, P2 continues
+    expect(res.snapshots[3].cores[0].processName).toBe('P2');
+    expect(res.snapshots[3].processStates.p4.status).toBe('WAITING_MEMORY');
+    // At T=7, P2 finishes -> P4 takes {12,13,3,4} and runs
+    expect(res.snapshots[7].cores[0].processName).toBe('P4');
+    expect(res.snapshots[7].memory.freeFrames).toEqual([5, 10]);
+  });
+
+  it('Practice 2 (8 frames, Whole-Process Swapping on Oldest Waiting): swaps P3 at T=9 and P4 at T=11', () => {
+    const cfg = cloneConfig(
+      PRESETS.find((p) => p.id === 'practice-swapping-oldest-8f')!.config,
+    );
+    const res = simulate(cfg);
+    expect(res.totalTicks).toBe(34);
+
+    // T=7: P2 finishes, P3 loads {0,1,4,5}, P1 resumes
+    expect(res.snapshots[7].cores[0].processName).toBe('P1');
+    expect(res.snapshots[7].memory.freeFrames).toEqual([]);
+    // T=9: P4 arrives -> swaps out oldest waiting P3
+    expect(
+      res.snapshots[9].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P3']);
+    // T=11: P5 arrives -> swaps out oldest waiting P4
+    expect(
+      res.snapshots[11].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P3', 'P4']);
+    // T=15: P5 finishes -> P4 swaps back in using {2,3,7,6}
+    expect(res.snapshots[15].cores[0].processName).toBe('P4');
+    expect(
+      res.snapshots[15].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P3']);
+  });
+
+  it('Practice 3 (12 frames, Whole-Process LRU Swapping): swaps unexecuted P2 at T=4 and P1 at T=5', () => {
+    const cfg = cloneConfig(
+      PRESETS.find((p) => p.id === 'practice-swapping-lru-12f')!.config,
+    );
+    const res = simulate(cfg);
+    expect(res.totalTicks).toBe(27);
+
+    // T=4: P1 lastUsed=2 (ran [2..3)), P2 lastUsed=1 (load time, never executed) -> P2 swapped out for P4
+    expect(
+      res.snapshots[4].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P2']);
+    expect(res.snapshots[4].cores[0].processName).toBe('P3');
+
+    // T=5: P1 lastUsed=2 vs P4 lastUsed=4 -> P1 swapped out for P5
+    expect(
+      res.snapshots[5].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P2', 'P1']);
+
+    // T=8: P5 finishes -> P1 swaps back in using {8,9,10,11}
+    expect(res.snapshots[8].cores[0].processName).toBe('P1');
+    expect(
+      res.snapshots[8].memory.swappedOutProcesses.map((p) => p.processName),
+    ).toEqual(['P2']);
+
+    // T=17: P4 finishes -> P2 swaps back in using {5,6,7,0}
+    expect(res.snapshots[17].cores[0].processName).toBe('P2');
+    expect(res.snapshots[17].memory.swappedOutProcesses).toEqual([]);
+  });
+});

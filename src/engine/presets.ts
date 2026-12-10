@@ -2,7 +2,11 @@ import type { SimulationConfig } from './types';
 
 export interface PresetDefinition {
   id: string;
-  group: 'CPU Scheduling' | 'Memory Management' | 'Combined';
+  group:
+    | 'CPU Scheduling'
+    | 'Memory Management'
+    | 'Practice Problems'
+    | 'Combined';
   label: string;
   description: string;
   config: SimulationConfig;
@@ -200,6 +204,89 @@ export const PRESETS: PresetDefinition[] = [
         { id: 'p2', name: 'P2', arrival: 1, burst: 4, priority: 1, colorIndex: 1 },
         { id: 'p3', name: 'P3', arrival: 2, burst: 5, priority: 1, colorIndex: 2 },
         { id: 'p4', name: 'P4', arrival: 3, burst: 3, priority: 1, colorIndex: 3 },
+      ],
+    },
+  },
+  {
+    id: 'practice-paging-14f',
+    group: 'Practice Problems',
+    label: 'Practice 1 — Paging (14 frames, No Swap, SRTF)',
+    description:
+      '4 pages/proc · Load on arrival · Free {7,8,9,2,3,4,5,10,11,0,1,6,12,13}',
+    config: {
+      algorithm: 'SJF_P',
+      cores: 1,
+      timeQuantum: 3,
+      algorithmSwitch: { ...defaultSwitch },
+      memory: {
+        model: 'PAGING',
+        totalFrames: 14,
+        pagesPerProcess: 4,
+        initialFreeFrames: [7, 8, 9, 2, 3, 4, 5, 10, 11, 0, 1, 6, 12, 13],
+        allocationTiming: 'ON_ARRIVAL',
+      },
+      processes: [
+        { id: 'p1', name: 'P1', arrival: 0, burst: 11, priority: 1, colorIndex: 0 },
+        { id: 'p2', name: 'P2', arrival: 1, burst: 6, priority: 1, colorIndex: 1 },
+        { id: 'p3', name: 'P3', arrival: 2, burst: 7, priority: 1, colorIndex: 2 },
+        { id: 'p4', name: 'P4', arrival: 3, burst: 2, priority: 1, colorIndex: 3 },
+        { id: 'p5', name: 'P5', arrival: 4, burst: 4, priority: 1, colorIndex: 4 },
+      ],
+    },
+  },
+  {
+    id: 'practice-swapping-oldest-8f',
+    group: 'Practice Problems',
+    label: 'Practice 2 — Swapping (Oldest Waiting, 8 frames, SRTF)',
+    description:
+      '4 pages/proc · Whole-process swap on oldest waiting · Free {2,3,7,6,0,1,4,5}',
+    config: {
+      algorithm: 'SJF_P',
+      cores: 1,
+      timeQuantum: 3,
+      algorithmSwitch: { ...defaultSwitch },
+      memory: {
+        model: 'SWAPPING',
+        totalFrames: 8,
+        pagesPerProcess: 4,
+        initialFreeFrames: [2, 3, 7, 6, 0, 1, 4, 5],
+        allocationTiming: 'ON_ARRIVAL',
+        swappingPolicy: 'OLDEST_WAITING',
+      },
+      processes: [
+        { id: 'p1', name: 'P1', arrival: 0, burst: 8, priority: 1, colorIndex: 0 },
+        { id: 'p2', name: 'P2', arrival: 3, burst: 4, priority: 1, colorIndex: 1 },
+        { id: 'p3', name: 'P3', arrival: 7, burst: 11, priority: 1, colorIndex: 2 },
+        { id: 'p4', name: 'P4', arrival: 9, burst: 8, priority: 1, colorIndex: 3 },
+        { id: 'p5', name: 'P5', arrival: 11, burst: 3, priority: 1, colorIndex: 4 },
+      ],
+    },
+  },
+  {
+    id: 'practice-swapping-lru-12f',
+    group: 'Practice Problems',
+    label: 'Practice 3 — Swapping (LRU Process, 12 frames, SRTF)',
+    description:
+      '4 pages/proc · Whole-process LRU swap (load time or last CPU tick) · Free {5,6,7,0..11}',
+    config: {
+      algorithm: 'SJF_P',
+      cores: 1,
+      timeQuantum: 3,
+      algorithmSwitch: { ...defaultSwitch },
+      memory: {
+        model: 'SWAPPING',
+        totalFrames: 12,
+        pagesPerProcess: 4,
+        initialFreeFrames: [5, 6, 7, 0, 1, 2, 3, 4, 8, 9, 10, 11],
+        allocationTiming: 'ON_ARRIVAL',
+        swappingPolicy: 'LRU_PROCESS',
+      },
+      processes: [
+        { id: 'p1', name: 'P1', arrival: 0, burst: 7, priority: 1, colorIndex: 0 },
+        { id: 'p2', name: 'P2', arrival: 1, burst: 10, priority: 1, colorIndex: 1 },
+        { id: 'p3', name: 'P3', arrival: 3, burst: 3, priority: 1, colorIndex: 2 },
+        { id: 'p4', name: 'P4', arrival: 4, burst: 5, priority: 1, colorIndex: 3 },
+        { id: 'p5', name: 'P5', arrival: 5, burst: 2, priority: 1, colorIndex: 4 },
       ],
     },
   },
