@@ -8,6 +8,14 @@ export type SchedulingAlgorithm =
 
 export type MemoryModel = 'NONE' | 'PAGING' | 'DEMAND_PAGING';
 
+export type DemandReplacementPolicy =
+  | 'OLDEST_PROCESS'
+  | 'FIFO'
+  | 'LRU'
+  | 'MRU'
+  | 'LFU'
+  | 'CLOCK';
+
 export type SwitchQueuePolicy = 'RETAIN_ORDER' | 'SORT_ARRIVAL';
 
 export interface ProcessInput {
@@ -33,6 +41,8 @@ export interface MemoryConfig {
   pagesPerProcess: number;
   /** Optional custom initial FIFO order of free frame IDs. */
   initialFreeFrames: number[];
+  /** Eviction policy used when model === 'DEMAND_PAGING'. */
+  replacementPolicy?: DemandReplacementPolicy;
 }
 
 export interface SimulationConfig {
@@ -183,6 +193,15 @@ export const ALGORITHM_SHORT_LABELS: Record<SchedulingAlgorithm, string> = {
   RR: 'Round Robin',
   PRIORITY_NP: 'Priority (NP)',
   PRIORITY_P: 'Preemptive Priority',
+};
+
+export const DEMAND_POLICY_LABELS: Record<DemandReplacementPolicy, string> = {
+  OLDEST_PROCESS: 'Oldest Process (Lecture FIFO)',
+  FIFO: 'FIFO (Oldest Loaded Frame)',
+  LRU: 'LRU (Least Recently Used)',
+  MRU: 'MRU (Most Recently Used)',
+  LFU: 'LFU (Least Frequently Used)',
+  CLOCK: 'Second-Chance (Clock)',
 };
 
 export const ALGORITHM_RULES: Record<SchedulingAlgorithm, string> = {

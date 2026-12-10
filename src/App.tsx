@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AddressTranslationView } from './components/AddressTranslationView';
 import { ConfigSidebar } from './components/ConfigSidebar';
-import { Header } from './components/Header';
+import { Header, type WorkspaceTab } from './components/Header';
 import { LiveStatePanel } from './components/LiveStatePanel';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MetricsTable } from './components/MetricsTable';
+import { PageReplacementView } from './components/PageReplacementView';
 import { PlaybackBar } from './components/PlaybackBar';
 import { TimelineChart } from './components/TimelineChart';
 import { PRESETS, cloneConfig } from './engine/presets';
@@ -21,6 +23,7 @@ function getInitialTheme(): 'light' | 'dark' {
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('scheduler');
   const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESET_ID);
   const [config, setConfig] = useState<SimulationConfig>(() => {
     const preset =
@@ -43,9 +46,16 @@ export function App() {
     setCurrentTick((prev) => Math.min(prev, result.totalTicks));
   }, [result.totalTicks]);
 
+  // Pause scheduler playback when switching tabs
+  useEffect(() => {
+    if (activeTab !== 'scheduler') {
+      setIsPlaying(false);
+    }
+  }, [activeTab]);
+
   // Playback timer
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || activeTab !== 'scheduler') return;
     if (currentTick >= result.totalTicks) {
       setIsPlaying(false);
       return;
@@ -61,10 +71,11 @@ export function App() {
       });
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [isPlaying, speed, result.totalTicks, currentTick]);
+  }, [isPlaying, activeTab, speed, result.totalTicks, currentTick]);
 
-  // Keyboard shortcuts when focus is not inside an input
+  // Keyboard shortcuts when focus is not inside an input (on scheduler tab)
   useEffect(() => {
+    if (activeTab !== 'scheduler') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -86,7 +97,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [result.totalTicks]);
+  }, [activeTab, result.totalTicks]);
 
   const handleSelectPreset = (presetId: string) => {
     const found = PRESETS.find((p) => p.id === presetId);
@@ -110,72 +121,80 @@ export function App() {
   return (
     <div className="app-shell">
       <Header
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         activePresetId={activePresetId}
         onSelectPreset={handleSelectPreset}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
       />
 
-      <div className="workspace">
-        <ConfigSidebar config={config} onChange={handleConfigChange} />
+      {activeTab === 'scheduler' && (
+        <div className="workspace">
+          <ConfigSidebar config={config} onChange={handleConfigChange} />
 
-        <main className="main-stage">
-          <PlaybackBar
-            currentTick={safeTick}
-            totalTicks={result.totalTicks}
-            isPlaying={isPlaying}
-            speed={speed}
-            snapshot={currentSnapshot}
-            warning={result.warning}
-            onReset={() => {
-              setIsPlaying(false);
-              setCurrentTick(0);
-            }}
-            onStepBack={() => {
-              setIsPlaying(false);
-              setCurrentTick((t) => Math.max(0, t - 1));
-            }}
-            onTogglePlay={() => {
-              if (safeTick >= result.totalTicks) {
-                setCurrentTick(0);
-                setIsPlaying(true);
-              } else {
-                setIsPlaying((p) => !p);
-              }
-            }}
-            onStepForward={() => {
-              setIsPlaying(false);
-              setCurrentTick((t) => Math.min(result.totalTicks, t + 1));
-            }}
-            onJumpEnd={() => {
-              setIsPlaying(false);
-              setCurrentTick(result.totalTicks);
-            }}
-            onSeek={(tick) => {
-              setIsPlaying(false);
-              setCurrentTick(tick);
-            }}
-            onSpeedChange={setSpeed}
-          />
-
-          <div className="stage-content">
-            <TimelineChart
-              result={result}
+          <main className="main-stage">
+            <PlaybackBar
               currentTick={safeTick}
-              onSelectTick={(tick) => {
+              totalTicks={result.totalTicks}
+              isPlaying={isPlaying}
+              speed={speed}
+              snapshot={currentSnapshot}
+              warning={result.warning}
+              onReset={() => {
+                setIsPlaying(false);
+                setCurrentTick(0);
+              }}
+              onStepBack={() => {
+                setIsPlaying(false);
+                setCurrentTick((t) => Math.max(0, t - 1));
+              }}
+              onTogglePlay={() => {
+                if (safeTick >= result.totalTicks) {
+                  setCurrentTick(0);
+                  setIsPlaying(true);
+                } else {
+                  setIsPlaying((p) => !p);
+                }
+              }}
+              onStepForward={() => {
+                setIsPlaying(false);
+                setCurrentTick((t) => Math.min(result.totalTicks, t + 1));
+              }}
+              onJumpEnd={() => {
+                setIsPlaying(false);
+                setCurrentTick(result.totalTicks);
+              }}
+              onSeek={(tick) => {
                 setIsPlaying(false);
                 setCurrentTick(tick);
               }}
+              onSpeedChange={setSpeed}
             />
 
-            <LiveStatePanel config={config} snapshot={currentSnapshot} />
+            <div className="stage-content">
+              <TimelineChart
+                result={result}
+                currentTick={safeTick}
+                onSelectTick={(tick) => {
+                  setIsPlaying(false);
+                  setCurrentTick(tick);
+                }}
+              />
 
-            <MemoryPanel config={config} snapshot={currentSnapshot} />
+              <LiveStatePanel config={config} snapshot={currentSnapshot} />
 
-            <MetricsTable result={result} />
-          </div>
-        </main>
-      </div>
+              <MemoryPanel config={config} snapshot={currentSnapshot} />
+
+              <MetricsTable result={result} />
+            </div>
+          </main>
+        </div>
+      )}
+
+      {activeTab === 'replacement' && <PageReplacementView />}
+
+      {activeTab === 'translation' && <AddressTranslationView />}
     </div>
   );
 }

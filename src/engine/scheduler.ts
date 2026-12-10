@@ -443,7 +443,7 @@ export function simulate(config: SimulationConfig): SimulationResult {
       if (chosenIdx !== -1) {
         const [chosenId] = readyQueue.splice(chosenIdx, 1);
         const proc = procById.get(chosenId)!;
-        const loadRes = memManager.ensureLoaded(chosenId, pinned);
+        const loadRes = memManager.ensureLoaded(chosenId, pinned, t);
         for (const f of loadRes.allocatedFrames) justAllocatedFrames.add(f);
         events.push(...loadRes.events);
 
@@ -494,7 +494,7 @@ export function simulate(config: SimulationConfig): SimulationResult {
 
           // Perform preemption!
           readyQueue.splice(i, 1);
-          const loadRes = memManager.ensureLoaded(candId, pinned);
+          const loadRes = memManager.ensureLoaded(candId, pinned, t);
           for (const f of loadRes.allocatedFrames) justAllocatedFrames.add(f);
 
           readyQueue.push(worstProc.input.id);
@@ -688,6 +688,7 @@ export function simulate(config: SimulationConfig): SimulationResult {
     for (const core of cores) {
       if (!core.processId) continue;
       const rp = procById.get(core.processId)!;
+      memManager.touchProcess(rp.input.id, t);
       rp.remaining -= 1;
       core.sliceUsed += 1;
     }

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import {
   ALGORITHM_LABELS,
   ALGORITHM_RULES,
+  DEMAND_POLICY_LABELS,
+  type DemandReplacementPolicy,
   type MemoryModel,
   type ProcessInput,
   type SchedulingAlgorithm,
@@ -22,6 +24,15 @@ const ALGORITHMS: SchedulingAlgorithm[] = [
   'RR',
   'PRIORITY_NP',
   'PRIORITY_P',
+];
+
+const DEMAND_POLICIES: DemandReplacementPolicy[] = [
+  'OLDEST_PROCESS',
+  'FIFO',
+  'LRU',
+  'MRU',
+  'LFU',
+  'CLOCK',
 ];
 
 function parseFreeFramesText(text: string, totalFrames: number): number[] {
@@ -353,12 +364,45 @@ export function ConfigSidebar({ config, onChange }: ConfigSidebarProps) {
             {config.memory.model === 'PAGING' &&
               'No backing store · Processes wait if free frames are insufficient.'}
             {config.memory.model === 'DEMAND_PAGING' &&
-              'Backing store enabled · Evicts oldest unpinned process pages (ID order).'}
+              `Backing store enabled · Active-core pages pinned · Eviction: ${
+                DEMAND_POLICY_LABELS[
+                  config.memory.replacementPolicy ?? 'OLDEST_PROCESS'
+                ]
+              }.`}
           </span>
         </div>
 
         {config.memory.model !== 'NONE' && (
           <>
+            {config.memory.model === 'DEMAND_PAGING' && (
+              <div className="field">
+                <label htmlFor="demand-policy-select" className="field-label">
+                  Replacement policy
+                </label>
+                <select
+                  id="demand-policy-select"
+                  className="select"
+                  value={config.memory.replacementPolicy ?? 'OLDEST_PROCESS'}
+                  onChange={(e) =>
+                    onChange({
+                      ...config,
+                      memory: {
+                        ...config.memory,
+                        replacementPolicy: e.target
+                          .value as DemandReplacementPolicy,
+                      },
+                    })
+                  }
+                >
+                  {DEMAND_POLICIES.map((pol) => (
+                    <option key={pol} value={pol}>
+                      {DEMAND_POLICY_LABELS[pol]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="field-row">
               <div className="field">
                 <label htmlFor="total-frames" className="field-label">

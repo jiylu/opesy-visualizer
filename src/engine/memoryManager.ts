@@ -1,5 +1,6 @@
 import type {
   BackingStoreEntry,
+  DemandReplacementPolicy,
   FrameSnapshot,
   MemoryConfig,
   MemorySnapshot,
@@ -11,6 +12,11 @@ interface FrameSlot {
   frameIndex: number;
   processId: string | null;
   pageIndex: number | null;
+  loadedAt: number;
+  loadedSeq: number;
+  lastUsedAt: number;
+  useCount: number;
+  refBit: 0 | 1;
 }
 
 export class MemoryManager {
@@ -25,9 +31,13 @@ export class MemoryManager {
   private backingStore: Array<{ processId: string; pageIndex: number }>;
   private pageIns = 0;
   private pageOuts = 0;
+  private loadSeqCounter = 0;
+  private clockHand = 0;
+  private readonly policy: DemandReplacementPolicy;
 
   constructor(config: MemoryConfig, processes: ProcessInput[]) {
     this.config = config;
+    this.policy = config.replacementPolicy ?? 'OLDEST_PROCESS';
     this.processMap = new Map(processes.map((p) => [p.id, p]));
     this.processOrder = new Map(processes.map((p, idx) => [p.id, idx]));
 
@@ -36,6 +46,11 @@ export class MemoryManager {
       frameIndex: i,
       processId: null,
       pageIndex: null,
+      loadedAt: -1,
+      loadedSeq: 0,
+      lastUsedAt: -1,
+      useCount: 0,
+      refBit: 0,
     }));
 
     this.freeFrames = this.normalizeInitialFreeFrames(
@@ -137,6 +152,19 @@ export class MemoryManager {
     };
   }
 
+  /** Marks all resident frames of an actively executing process as used at tick `t`. */
+  public touchProcess(processId: string, tick: number): void {
+    if (this.config.model === 'NONE') return;
+    const pageMap = this.residentPages.get(processId);
+    if (!pageMap) return;
+    for (const frameIdx of pageMap.values()) {
+      const slot = this.frames[frameIdx];
+      slot.lastUsedAt = tick;
+      slot.useCount += 1;
+      slot.refBit = 1;
+    }
+  }
+
   /**
    * Ensures all pages of `processId` are loaded in RAM.
    * Returns newly allocated frame indices and human-readable event notes.
@@ -144,6 +172,7 @@ export class MemoryManager {
   public ensureLoaded(
     processId: string,
     pinnedProcessIds: Set<string>,
+    tick = 0,
   ): { allocatedFrames: number[]; events: string[] } {
     const events: string[] = [];
     const allocatedFrames: number[] = [];
@@ -170,6 +199,11 @@ export class MemoryManager {
         if (frameIdx === undefined) break;
         this.frames[frameIdx].processId = processId;
         this.frames[frameIdx].pageIndex = pageIdx;
+        this.frames[frameIdx].loadedAt = tick;
+        this.frames[frameIdx].loadedSeq = ++this.loadSeqCounter;
+        this.frames[frameIdx].lastUsedAt = tick;
+        this.frames[frameIdx].useCount = 1;
+        this.frames[frameIdx].refBit = 1;
         pageMap.set(pageIdx, frameIdx);
         allocatedFrames.push(frameIdx);
       }
@@ -200,7 +234,7 @@ export class MemoryManager {
         frameIdx = this.freeFrames.shift()!;
         fromFree.push(frameIdx);
       } else {
-        const victim = this.selectOldestEvictablePage(processId, pinnedProcessIds);
+        const victim = this.selectVictimPage(processId, pinnedProcessIds);
         if (!victim) {
           throw new Error(
             `Demand paging could not find evictable frame for ${procName}[${pageIdx}]`,
@@ -212,6 +246,8 @@ export class MemoryManager {
         victimMap.delete(victim.pageIndex);
         this.frames[frameIdx].processId = null;
         this.frames[frameIdx].pageIndex = null;
+        this.frames[frameIdx].refBit = 0;
+        this.frames[frameIdx].useCount = 0;
 
         this.backingStore.push({
           processId: victim.processId,
@@ -230,15 +266,22 @@ export class MemoryManager {
 
       this.frames[frameIdx].processId = processId;
       this.frames[frameIdx].pageIndex = pageIdx;
+      this.frames[frameIdx].loadedAt = tick;
+      this.frames[frameIdx].loadedSeq = ++this.loadSeqCounter;
+      this.frames[frameIdx].lastUsedAt = tick;
+      this.frames[frameIdx].useCount = 1;
+      this.frames[frameIdx].refBit = 1;
       pageMap.set(pageIdx, frameIdx);
       allocatedFrames.push(frameIdx);
     }
 
     // Emit crisp, slide-style narration
+    const policyTag =
+      this.policy === 'OLDEST_PROCESS' ? '' : ` [${this.policy}]`;
     for (const [victimPid, info] of evictedByProcess.entries()) {
       const vName = this.processMap.get(victimPid)?.name ?? victimPid;
       events.push(
-        `Evicted ${vName} page${info.pages.length > 1 ? 's' : ''} [${info.pages.join(', ')}] → Backing Store (freed frames ${info.frames.join(', ')})`,
+        `Evicted${policyTag} ${vName} page${info.pages.length > 1 ? 's' : ''} [${info.pages.join(', ')}] → Backing Store (freed frames ${info.frames.join(', ')})`,
       );
     }
 
@@ -253,6 +296,92 @@ export class MemoryManager {
     }
 
     return { allocatedFrames, events };
+  }
+
+  private selectVictimPage(
+    requestingProcessId: string,
+    pinnedProcessIds: Set<string>,
+  ): { processId: string; pageIndex: number; frameIndex: number } | null {
+    if (this.policy === 'OLDEST_PROCESS') {
+      return this.selectOldestEvictablePage(requestingProcessId, pinnedProcessIds);
+    }
+
+    const evictableFrames = this.frames.filter(
+      (f) =>
+        f.processId !== null &&
+        f.pageIndex !== null &&
+        f.processId !== requestingProcessId &&
+        !pinnedProcessIds.has(f.processId),
+    );
+    if (evictableFrames.length === 0) return null;
+
+    if (this.policy === 'CLOCK') {
+      const n = this.frames.length;
+      for (let step = 0; step < n * 2 + 1; step++) {
+        const idx = this.clockHand % n;
+        const slot = this.frames[idx];
+        this.clockHand = (idx + 1) % n;
+        if (
+          slot.processId === null ||
+          slot.pageIndex === null ||
+          slot.processId === requestingProcessId ||
+          pinnedProcessIds.has(slot.processId)
+        ) {
+          continue;
+        }
+        if (slot.refBit === 1) {
+          slot.refBit = 0;
+          continue;
+        }
+        return {
+          processId: slot.processId,
+          pageIndex: slot.pageIndex,
+          frameIndex: slot.frameIndex,
+        };
+      }
+      // Fallback if all refBits were cleared in the sweep
+      const first = evictableFrames[0];
+      return {
+        processId: first.processId!,
+        pageIndex: first.pageIndex!,
+        frameIndex: first.frameIndex,
+      };
+    }
+
+    const sorted = [...evictableFrames].sort((a, b) => {
+      switch (this.policy) {
+        case 'FIFO':
+          return a.loadedSeq - b.loadedSeq || a.frameIndex - b.frameIndex;
+        case 'LRU':
+          return (
+            a.lastUsedAt - b.lastUsedAt ||
+            (a.pageIndex ?? 0) - (b.pageIndex ?? 0) ||
+            a.loadedSeq - b.loadedSeq
+          );
+        case 'MRU':
+          return (
+            b.lastUsedAt - a.lastUsedAt ||
+            (a.pageIndex ?? 0) - (b.pageIndex ?? 0) ||
+            b.loadedSeq - a.loadedSeq
+          );
+        case 'LFU':
+          return (
+            a.useCount - b.useCount ||
+            a.lastUsedAt - b.lastUsedAt ||
+            (a.pageIndex ?? 0) - (b.pageIndex ?? 0) ||
+            a.loadedSeq - b.loadedSeq
+          );
+        default:
+          return a.loadedSeq - b.loadedSeq;
+      }
+    });
+
+    const chosen = sorted[0];
+    return {
+      processId: chosen.processId!,
+      pageIndex: chosen.pageIndex!,
+      frameIndex: chosen.frameIndex,
+    };
   }
 
   private selectOldestEvictablePage(
@@ -304,6 +433,10 @@ export class MemoryManager {
         const frameIdx = pageMap.get(pageIdx)!;
         this.frames[frameIdx].processId = null;
         this.frames[frameIdx].pageIndex = null;
+        this.frames[frameIdx].refBit = 0;
+        this.frames[frameIdx].useCount = 0;
+        this.frames[frameIdx].loadedAt = -1;
+        this.frames[frameIdx].lastUsedAt = -1;
         this.freeFrames.push(frameIdx);
         reclaimed.push(frameIdx);
       }
